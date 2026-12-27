@@ -54,3 +54,9 @@ Then tried http2 over hypercorn, and saw degradation.
 | **99th Percentile (ms)** | 8.6          | 10.2                         | 11.87          | 19.1               |
 | **Slowest Response (ms)** | 1152.7      | 48.9                         | 30.39          | 72.7               |
 | **Fastest Response (ms)** | 1.5         | 1.7                          | 0.60           | 1.0                |
+
+------
+
+### Round 3 — Python (FastAPI) vs Blood
+
+See [Python vs Blood](./Python-vs-Blood.md) for a head-to-head `oha` benchmark comparing FastAPI (Hypercorn + `uvloop`) against a Blood (`v0.0.23`) mirror in `blood-worldpop/`.

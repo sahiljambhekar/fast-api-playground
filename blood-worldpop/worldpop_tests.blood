@@ -1,0 +1,47 @@
+namespace worldpop
+
+priv layer StubRedisStore: RedisStore {
+    fn get_random_cities_by_state(state: str, num: u64) -> RandomCityResponse fails { redis.Error } {
+        RandomCityResponse { random_city: ["${ascii_upper(state)}-${num}"], time_taken: "0.05ms" }
+    }
+
+    fn get_random_cities(num: u64) -> RandomCityRandomStateResponse fails { redis.Error } {
+        RandomCityRandomStateResponse { random_cities: ["City-${num}"], random_state: "CA", time_taken: "0.10ms" }
+    }
+
+    fn get_states(num: u64) -> RandomStateResponse fails { redis.Error } {
+        RandomStateResponse { random_state: ["CA"], time_taken: "0.03ms" }
+    }
+}
+
+test "format_ms formats hundredths of a millisecond" {
+    assert format_ms(0u64) == "0.00ms"
+    assert format_ms(50_000u64) == "0.05ms"
+    assert format_ms(1_234_000u64) == "1.23ms"
+}
+
+test "ascii_upper converts lowercase ASCII only" {
+    assert ascii_upper("ca") == "CA"
+    assert ascii_upper("Ny-1") == "NY-1"
+}
+
+test "parse_num_param parses num or defaults to 1" {
+    assert parse_num_param(b"") == 1u64
+    assert parse_num_param(b"foo=bar&num=5") == 5u64
+    assert parse_num_param(b"num=0") == 1u64
+    assert parse_num_param(b"num=abc") == 1u64
+}
+
+test "models encode as expected JSON" {
+    let r: RootReply = RootReply { greeting: "Hello,there", msg: "Welcome", time_str: "123" }
+    let encoded: str = std.json.encode(r)
+    assert encoded.contains(r#""greeting":"Hello,there""#)
+    assert encoded.contains(r#""time_str":"123""#)
+}
+
+test "WorldpopExchange serves GET /" {
+    provide { std.sys.Clock.Live, StubRedisStore, WorldpopExchange } {
+        let resp: http.TestRes = http.call_exchange(http.TestReq.get("/"))
+        assert resp.status == 200u16
+    }
+}
