@@ -1,6 +1,6 @@
 # http-redis-bench
 
-A polyglot HTTP + Redis latency and throughput benchmark playground comparing Python (FastAPI + Hypercorn), Rust (`axum` + `tokio`), and Blood (`v0.0.23`) on the same `worldpop` Redis workload.
+A polyglot HTTP + Redis latency and throughput benchmark playground comparing Python (FastAPI + Hypercorn), Rust (`axum` + `tokio`), Blood (`v0.0.23`), and Go (`net/http` + `go-redis`) on the same `worldpop` Redis workload.
 
 ## 🚀 How to Run This FastAPI Project
 
@@ -167,5 +167,5 @@ SERVICE_TYPE=hyper ./ops/startup.sh
 
 ### Evaluations
 
-- [Python vs Rust vs Blood](./docs/Python-Rust-Blood.md)
-- [How Fast (Historical HTTP vs gRPC)](./docs/how-fast.md)
+- [Python vs Rust vs Blood vs Go](./docs/benchmarks.md)
+- [HTTP vs gRPC (FastAPI Historical)](./docs/http-vs-grpc.md)
