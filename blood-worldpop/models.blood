@@ -1,0 +1,74 @@
+namespace worldpop
+
+@derive(std.Json, Eq, Show)
+pub struct RootReply {
+    pub greeting: str,
+    pub msg: str,
+    pub time_str: str,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct RandomCityResponse {
+    pub random_city: Vec<str>,
+    pub time_taken: str,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct RandomCityRandomStateResponse {
+    pub random_cities: Vec<str>,
+    pub random_state: str,
+    pub time_taken: str,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct RandomStateResponse {
+    pub random_state: Vec<str>,
+    pub time_taken: str,
+}
+
+pub fn format_ms(elapsed_ns: u64) -> str {
+    let hundredths: u64 = (elapsed_ns + 5_000u64) / 10_000u64
+    let whole: u64 = hundredths / 100u64
+    let frac: u64 = hundredths % 100u64
+    if frac < 10u64 {
+        "${whole}.0${frac}ms"
+    } else {
+        "${whole}.${frac}ms"
+    }
+}
+
+pub fn ascii_upper(s: str) -> str {
+    let raw: Vec<u8> = std.bytes.of_str(s)
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(raw.len())
+    for b in raw {
+        if b >= 97u8 && b <= 122u8 {
+            out.push_byte(b - 32u8)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() catch { std.Malformed { .. } => s.clone() }
+}
+
+pub fn parse_num_param(query: [u8]) -> u64 {
+    if query.len() == 0u64 {
+        return 1u64
+    }
+    let q: str = std.text.from_utf8_slice(query) catch { std.Malformed { .. } => return 1u64 }
+    for part in q.split("&") {
+        if part.starts_with("num=") {
+            let parts: Vec<str> = part.split("=")
+            if parts.len() >= 2u64 {
+                let parsed: u64 = std.num.parse_u64(parts[1]) catch {
+                    std.Malformed { .. } => return 1u64,
+                    std.Overflow { .. } => return 1u64,
+                }
+                if parsed > 0u64 {
+                    return parsed
+                }
+                return 1u64
+            }
+        }
+    }
+    1u64
+}

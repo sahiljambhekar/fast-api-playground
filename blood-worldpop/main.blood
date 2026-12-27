@@ -1,0 +1,122 @@
+namespace worldpop
+
+priv const ROUTE_ROOT: u32 = 1u32
+priv const ROUTE_STATE_CITIES: u32 = 2u32
+priv const ROUTE_RANDOM_CITIES: u32 = 3u32
+priv const ROUTE_RANDOM_STATES: u32 = 4u32
+
+pub layer WorldpopExchange: http.Exchange needs { std.sys.Clock } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add_with_plan(.Get, "/", ROUTE_ROOT, .Discard)?
+        b.add_with_plan(.Get, "/state/{state}/random_city", ROUTE_STATE_CITIES, .Worker {})?
+        b.add_with_plan(.Get, "/cities/random", ROUTE_RANDOM_CITIES, .Worker {})?
+        b.add_with_plan(.Get, "/states/random", ROUTE_RANDOM_STATES, .Worker {})?
+    }
+
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if http.unmatched_response(req) is .Some(answer) {
+            return .Reply(move answer)
+        }
+        if req.route_id == ROUTE_ROOT {
+            let secs: u64 = std.sys.Clock.now() / 1_000_000_000u64
+            let reply: RootReply = RootReply {
+                greeting: "Hello,there",
+                msg: "Welcome to the Random City Generator",
+                time_str: "${secs}",
+            }
+            return .Reply(http.Response.json(200u16, reply))
+        }
+        .Reply(http.Response.status(501u16))
+    }
+}
+
+pub layer WorldpopWorker: http.WorkerHandler needs { RedisStore } {
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        let num: u64 = parse_num_param(req.query())
+        if meta.route_id == ROUTE_STATE_CITIES {
+            let state: str = req.param(0u64) ?? ""
+            let resp: RandomCityResponse = RedisStore.get_random_cities_by_state(state, num) catch {
+                err => return .Reply(http.Response.text(500u16, "redis error: ${err}\n"))
+            }
+            return .Reply(http.Response.json(200u16, resp))
+        } else if meta.route_id == ROUTE_RANDOM_CITIES {
+            let resp: RandomCityRandomStateResponse = RedisStore.get_random_cities(num) catch {
+                err => return .Reply(http.Response.text(500u16, "redis error: ${err}\n"))
+            }
+            return .Reply(http.Response.json(200u16, resp))
+        } else if meta.route_id == ROUTE_RANDOM_STATES {
+            let resp: RandomStateResponse = RedisStore.get_states(num) catch {
+                err => return .Reply(http.Response.text(500u16, "redis error: ${err}\n"))
+            }
+            return .Reply(http.Response.json(200u16, resp))
+        }
+        .Reply(http.Response.status(404u16))
+    }
+}
+
+priv fn env_u64(name: str, fallback: u64) -> u64 needs { std.sys.Env } {
+    if std.sys.Env.var(name) is .Some(val) {
+        let parsed: u64 = std.num.parse_u64(val) catch {
+            std.Malformed { .. } => return fallback,
+            std.Overflow { .. } => return fallback,
+        }
+        if parsed > 0u64 {
+            return parsed
+        }
+    }
+    fallback
+}
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded, pool.Error } {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, http.SseHub.None } {
+        let port_u64: u64 = env_u64("PORT", 8086u64)
+        let port: u16 = if port_u64 > 65535u64 { 8086u16 } else { port_u64.to_u16() }
+        let redis_url: str = std.sys.Env.var("REDIS_URL") ?? "redis://127.0.0.1:6379/0"
+        let max_w: u64 = http.WorkerPool.max_workers()
+        let req_w: u64 = env_u64("WORKERS", if max_w < 8u64 { max_w } else { 8u64 })
+        let workers: u64 = if req_w > max_w { max_w } else { req_w }
+
+        let redis_pool: LiveRedisPool = live_redis_pool_new(move redis_url, 64u64)?
+        let worker_pool_arg: LiveRedisPool = live_redis_pool_share(redis_pool)
+        defer live_redis_pool_close(move redis_pool)
+        defer live_redis_pool_close(move worker_pool_arg)
+
+        let worker_cfg: http.WorkerConfig = http.WorkerConfig {
+            offload: http.OffloadOptions { max_in_flight: 128u64, retry_after_secs: .Some(1u64) },
+            workers,
+            max_response_bytes: 0u64,
+        }
+        let pool: http.WorkerPool = http.WorkerPool.new(worker_cfg)?
+        defer pool.release()
+
+        provide { LiveRedisStore(worker_pool_arg), WorldpopWorker } {
+            scope {
+                let t_pool: std.tasks.Task<(), std.tasks.NoError> = fork {
+                    pool.run()
+                }
+                defer {
+                    pool.close()
+                    std.tasks.Task.join_ok<()>(move t_pool)
+                }
+                provide {
+                    http.WorkerLane.FromPool(pool),
+                    http.Ticker.None,
+                    http.PipeLane.None,
+                    WorldpopExchange,
+                } {
+                    let srv_cfg: http.ServerConfig = http.ServerConfig {
+                        addr: http.LOOPBACK,
+                        port,
+                        drain_ms: 2_000u64,
+                    }
+                    let signals: std.sys.SignalWatcher = std.sys.Signals.open([.Int, .Term])?
+                    defer signals.close() ?? ()
+                    let (srv, handle): (http.BoundServer, http.ServerHandle) = http.BoundServer.bind(move srv_cfg)?
+                    defer handle.release()
+                    std.sys.Stdio.eprintln("worldpop listening on http://127.0.0.1:${port} (workers=${workers}, max_workers=${max_w})")
+                    srv.run_on_signals(signals)?
+                }
+            }
+        }
+    }
+}

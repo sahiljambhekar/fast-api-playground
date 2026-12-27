@@ -1,0 +1,212 @@
+namespace worldpop
+
+pub shareable service RedisStore {
+    fn get_random_cities_by_state(state: str, num: u64) -> RandomCityResponse fails { redis.Error };
+    fn get_random_cities(num: u64) -> RandomCityRandomStateResponse fails { redis.Error };
+    fn get_states(num: u64) -> RandomStateResponse fails { redis.Error };
+}
+
+pub struct LiveRedisPool {
+    pub url: str,
+    pub pool: std.sync.Shared<std.sync.Mutex<pool.Pool<redis.Client>>>,
+}
+
+pub fn live_redis_pool_new(move url: str, max_size: u64) -> LiveRedisPool fails { pool.Error } {
+    let cfg: pool.Config = pool.Config {
+        max_size,
+        min_idle: 0u64,
+        idle_ttl_ns: 0u64,
+        max_lifetime_ns: 0u64,
+        max_keys: 0u64,
+    }
+    let p: pool.Pool<redis.Client> = pool.Pool.new<redis.Client>(cfg)?
+    LiveRedisPool {
+        url,
+        pool: std.sync.Shared.new_mutex<pool.Pool<redis.Client>>(move p),
+    }
+}
+
+pub fn live_redis_pool_share(p: LiveRedisPool) -> LiveRedisPool {
+    LiveRedisPool {
+        url: p.url.clone(),
+        pool: std.sync.Shared.share<std.sync.Mutex<pool.Pool<redis.Client>>>(p.pool),
+    }
+}
+
+pub fn live_redis_pool_close(move p: LiveRedisPool) needs { std.sys.Net, std.sys.Poll } {
+    let LiveRedisPool { url: _, pool: shared } = move p
+    let clients: Vec<redis.Client> = std.sync.Shared.with_mutex<pool.Pool<redis.Client>, Vec<redis.Client>>(
+        shared,
+        { mut inner => inner.close() },
+    )
+    for c in move clients {
+        c.close()
+    }
+    std.sync.Shared.release_mutex_with<pool.Pool<redis.Client>>(
+        move shared,
+        { move p_inner =>
+            close_clients(p_inner.into_idle())
+        },
+    )
+}
+
+priv fn close_clients(move clients: Vec<redis.Client>) needs { std.sys.Net, std.sys.Poll } {
+    for c in move clients {
+        c.close()
+    }
+}
+
+priv fn pool_acquire_client(p: LiveRedisPool) -> (redis.Client, pool.LeaseTicket)
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots }
+    fails { redis.Error }
+{
+    let now_ns: u64 = std.perf.now_ns()
+    let outcome_res: Result<pool.AcquireOutcome<redis.Client>, pool.Error> =
+        std.sync.Shared.with_mutex<pool.Pool<redis.Client>, Result<pool.AcquireOutcome<redis.Client>, pool.Error>>(
+            p.pool,
+            { mut inner => try { inner.acquire(now_ns)? } },
+        )
+    let outcome: pool.AcquireOutcome<redis.Client> = match move outcome_res {
+        .Ok(v) => move v,
+        .Err(err) => fail redis.Error.Io("pool error: ${err}"),
+    }
+    match move outcome {
+        .Reused { value, ticket } => (move value, move ticket),
+        .Create { ticket } => {
+            match (try redis.Client.connect_url(p.url)) {
+                .Ok(client) => (move client, move ticket),
+                .Err(err) => {
+                    std.sync.Shared.with_mutex<pool.Pool<redis.Client>, ()>(
+                        p.pool,
+                        { mut inner => inner.discard(move ticket) },
+                    )
+                    fail err
+                },
+            }
+        },
+    }
+}
+
+priv fn pool_return_client(p: LiveRedisPool, move ticket: pool.LeaseTicket, move client: redis.Client)
+    needs { std.sys.Net, std.sys.Poll }
+{
+    let healthy: bool = !client.is_closed()
+    let now_ns: u64 = std.perf.now_ns()
+    let (returned, retired): (Option<redis.Client>, Vec<redis.Client>) =
+        std.sync.Shared.with_mutex<pool.Pool<redis.Client>, (Option<redis.Client>, Vec<redis.Client>)>(
+            p.pool,
+            { mut inner =>
+                let r: Option<redis.Client> = inner.release_if_healthy(move ticket, move client, healthy, now_ns)
+                let ret: Vec<redis.Client> = inner.drain_retired()
+                (move r, move ret)
+            },
+        )
+    match move returned {
+        .Some(c) => c.close(),
+        .None => {},
+    }
+    close_clients(move retired)
+}
+
+pub fn value_to_str_vec(move val: redis.Value) -> Vec<str> {
+    let out: Vec<str> = Vec.new<str>()
+    match move val {
+        .Array(items) | .Set(items) => {
+            for item in move items {
+                match move item {
+                    .Bulk(bs) => {
+                        if (try std.text.from_utf8(bs)) is .Ok(s) {
+                            out.push(move s)
+                        }
+                    },
+                    .SimpleString(s) => out.push(move s),
+                    _ => {},
+                }
+            }
+        },
+        .Bulk(bs) => {
+            if (try std.text.from_utf8(bs)) is .Ok(s) {
+                out.push(move s)
+            }
+        },
+        .SimpleString(s) => out.push(move s),
+        _ => {},
+    }
+    out
+}
+
+pub layer LiveRedisStore(p: LiveRedisPool): RedisStore
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots }
+{
+    fn get_random_cities_by_state(state: str, num: u64) -> RandomCityResponse fails { redis.Error } {
+        let start: u64 = std.perf.now_ns()
+        let (client, ticket): (redis.Client, pool.LeaseTicket) = pool_acquire_client(p)?
+        let key: str = "state:${ascii_upper(state)}"
+        let n_str: str = "${num}"
+        let res: Result<redis.Value, redis.Error> = try {
+            client.cmd_strs(["SRANDMEMBER", key, n_str])?
+        }
+        pool_return_client(p, move ticket, move client)
+        let val: redis.Value = res?
+        let cities: Vec<str> = value_to_str_vec(move val)
+        RandomCityResponse {
+            random_city: move cities,
+            time_taken: format_ms(std.perf.now_ns() - start),
+        }
+    }
+
+    fn get_random_cities(num: u64) -> RandomCityRandomStateResponse fails { redis.Error } {
+        let start: u64 = std.perf.now_ns()
+        let (client, ticket): (redis.Client, pool.LeaseTicket) = pool_acquire_client(p)?
+        let n_str: str = "${num}"
+        let states_res: Result<redis.Value, redis.Error> = try {
+            client.cmd_strs(["SRANDMEMBER", "states", n_str.clone()])?
+        }
+        let states_val: redis.Value = match move states_res {
+            .Ok(v) => move v,
+            .Err(e) => {
+                pool_return_client(p, move ticket, move client)
+                fail e
+            },
+        }
+        let states: Vec<str> = value_to_str_vec(move states_val)
+        if states.is_empty() {
+            pool_return_client(p, move ticket, move client)
+            return RandomCityRandomStateResponse {
+                random_cities: [],
+                random_state: "",
+                time_taken: format_ms(std.perf.now_ns() - start),
+            }
+        }
+        let idx: u64 = std.perf.now_ns() % states.len()
+        let chosen: str = states[idx].clone()
+        let key: str = "state:${ascii_upper(chosen)}"
+        let cities_res: Result<redis.Value, redis.Error> = try {
+            client.cmd_strs(["SRANDMEMBER", key, n_str])?
+        }
+        pool_return_client(p, move ticket, move client)
+        let cities_val: redis.Value = cities_res?
+        let cities: Vec<str> = value_to_str_vec(move cities_val)
+        RandomCityRandomStateResponse {
+            random_cities: move cities,
+            random_state: move chosen,
+            time_taken: format_ms(std.perf.now_ns() - start),
+        }
+    }
+
+    fn get_states(num: u64) -> RandomStateResponse fails { redis.Error } {
+        let start: u64 = std.perf.now_ns()
+        let (client, ticket): (redis.Client, pool.LeaseTicket) = pool_acquire_client(p)?
+        let n_str: str = "${num}"
+        let res: Result<redis.Value, redis.Error> = try {
+            client.cmd_strs(["SRANDMEMBER", "states", n_str])?
+        }
+        pool_return_client(p, move ticket, move client)
+        let val: redis.Value = res?
+        let states: Vec<str> = value_to_str_vec(move val)
+        RandomStateResponse {
+            random_state: move states,
+            time_taken: format_ms(std.perf.now_ns() - start),
+        }
+    }
+}
