@@ -5,9 +5,9 @@ Head-to-head HTTP benchmark comparing [src/worldpop/hello.py](../src/worldpop/he
 ## Environment & Setup
 
 - **Blood (`v0.0.23`, release build):** `blood-worldpop/worldpop-server` on `127.0.0.1:8086`
-  - 1 non-blocking poll reactor thread (`http.BoundServer`)
-  - 8 OS worker threads (`http.WorkerPool` via `std.tasks.PoolTasks`)
-  - Pooled synchronous `redis.Client` connections (`pkg/pool` + `pkg/redis`)
+  - 1 non-blocking poll reactor thread ([`http.BoundServer`](https://github.com/anomalyco/blood/blob/v0.0.23/pkg/http/README.md))
+  - 8 OS worker threads (`http.WorkerPool` via [`std.tasks.PoolTasks`](https://github.com/anomalyco/blood/blob/v0.0.23/docs/guide/concurrency.md))
+  - Pooled synchronous `redis.Client` connections ([`pkg/pool`](https://github.com/anomalyco/blood/blob/v0.0.23/pkg/pool/README.md) + [`pkg/redis`](https://github.com/anomalyco/blood/blob/v0.0.23/pkg/redis/README.md))
   - `GET /` handled inline on the reactor thread (`BodyPlan.Discard`); Redis routes offloaded to the worker pool (`BodyPlan.Worker {}`)
 - **Python (FastAPI + Hypercorn):** `src/worldpop/hello.py` on `127.0.0.1:8085`
   - `hypercorn hello:app --bind 127.0.0.1:8085 --workers 2 --worker-class uvloop --log-level warning` (matching `config/hypercorn_config.toml`)
@@ -84,3 +84,11 @@ oha --no-tui -z 10s -c 16 "http://127.0.0.1:8085/cities/random?num=5"
 
 - **Pure HTTP (`GET /`):** Disregard this for real workload comparisons — it makes zero Redis calls (just a static JSON echo), so it only isolates Blood's native compiled poll reactor + compile-time `@derive(std.Json)` serialization (~187k req/s, `0.2 ms` p99) against Python's ASGI + Pydantic + Prometheus middleware stack (8.6k req/s).
 - **Redis-backed (`/cities/random?num=5`):** Even with two sequential `SRANDMEMBER` round-trips per request, Blood scales from **35.9k req/s (`c=5`)** to **50.0k req/s (`c=16`)** across its 8-worker OS thread pool and `pkg/pool` connection reuse, keeping **p99 at 0.4 ms** (7.5× FastAPI's 6.7k req/s and 3.7 ms p99).
+
+## References
+
+- [Blood Concurrency & `std.tasks.PoolTasks`](https://github.com/anomalyco/blood/blob/v0.0.23/docs/guide/concurrency.md)
+- [Blood `pkg/pool` (`Pool<T>`)](https://github.com/anomalyco/blood/blob/v0.0.23/pkg/pool/README.md) ([`pool.blood`](https://github.com/anomalyco/blood/blob/v0.0.23/pkg/pool/pool.blood))
+- [Blood `pkg/http` (`BoundServer` & `WorkerPool`)](https://github.com/anomalyco/blood/blob/v0.0.23/pkg/http/README.md)
+- [Blood `pkg/redis`](https://github.com/anomalyco/blood/blob/v0.0.23/pkg/redis/README.md)
+- [Upstream `WorkerPool` scaling issue (`#2941`)](https://github.com/anomalyco/blood/issues/2941)
