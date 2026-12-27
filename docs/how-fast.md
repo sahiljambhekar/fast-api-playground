@@ -57,6 +57,6 @@ Then tried http2 over hypercorn, and saw degradation.
 
 ------
 
-### Round 3 — Python (FastAPI) vs Blood
+### Round 3 — Python (FastAPI) vs Rust (`axum` + `tokio`) vs Blood
 
-See [Python vs Blood](./Python-vs-Blood.md) for a head-to-head `oha` benchmark comparing FastAPI (Hypercorn + `uvloop`) against a Blood (`v0.0.23`) mirror in `blood-worldpop/`.
+See [Python vs Rust vs Blood](./Python-Rust-Blood.md) for a head-to-head `oha` benchmark comparing FastAPI (Hypercorn + `uvloop`), Rust (`axum` + `tokio`) in `rust-worldpop/`, and Blood (`v0.0.23`) in `blood-worldpop/`.
