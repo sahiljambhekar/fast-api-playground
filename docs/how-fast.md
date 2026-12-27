@@ -35,7 +35,7 @@ ghz --insecure --proto src/worldpop/pb/random_city.proto --call randomcity.Rando
 
 ### Round 2
 
-See [d8302c7](https://github.com/sahiljambhekar/fast-api-playground/commit/d8302c7d92dabbcc10cbfdb54d12a6ea712b5b21)
+See [d8302c7](https://github.com/sahilcodes90/http-redis-bench/commit/d8302c7d92dabbcc10cbfdb54d12a6ea712b5b21)
 
 Switched Uvicorn with Hypercorn, and saw quite a difference in performance just over http 1.1
 Then tried http2 over hypercorn, and saw degradation.

@@ -1,6 +1,6 @@
-# fast-api-playground
+# http-redis-bench
 
-Just playing around with FastAPI based on their Docs, to see how fast can it be?
+A polyglot HTTP + Redis latency and throughput benchmark playground comparing Python (FastAPI + Hypercorn), Rust (`axum` + `tokio`), and Blood (`v0.0.23`) on the same `worldpop` Redis workload.
 
 ## 🚀 How to Run This FastAPI Project
 
@@ -167,4 +167,5 @@ SERVICE_TYPE=hyper ./ops/startup.sh
 
 ### Evaluations
 
-See [How Fast](./docs/how-fast.md)
+- [Python vs Rust vs Blood](./docs/Python-Rust-Blood.md)
+- [How Fast (Historical HTTP vs gRPC)](./docs/how-fast.md)
